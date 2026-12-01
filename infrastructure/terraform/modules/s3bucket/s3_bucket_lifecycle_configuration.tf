@@ -15,7 +15,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
       }
 
       dynamic "expiration" {
-        for_each = rule.value.expiration
+        for_each = coalesce(rule.value.expiration, {})
 
         content {
           days = expiration.value
@@ -23,7 +23,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
       }
 
       dynamic "transition" {
-        for_each = rule.value.transition
+        for_each = coalesce(rule.value.transition, [])
 
         content {
           days          = transition.value.days
@@ -32,7 +32,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
       }
 
       dynamic "noncurrent_version_transition" {
-        for_each = rule.value.noncurrent_version_transition
+        for_each = coalesce(rule.value.noncurrent_version_transition, [])
 
         content {
           noncurrent_days = noncurrent_version_transition.value.noncurrent_days
@@ -41,7 +41,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
       }
 
       dynamic "noncurrent_version_expiration" {
-        for_each = rule.value.noncurrent_version_expiration
+        for_each = coalesce(rule.value.noncurrent_version_expiration, {})
 
         content {
           noncurrent_days = noncurrent_version_expiration.value
@@ -49,7 +49,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
       }
 
       dynamic "abort_incomplete_multipart_upload" {
-        for_each = rule.value.abort_incomplete_multipart_upload
+        for_each = coalesce(rule.value.abort_incomplete_multipart_upload, {})
 
         content {
           days_after_initiation = abort_incomplete_multipart_upload.value
