@@ -10,8 +10,15 @@ runs:
     - name: "Install Terraform binary"
       shell: bash
       run: |
-        if command -v mise >/dev/null 2>&1 && [[ -f mise.toml ]]; then
-          mise --locked install terraform
+        if [[ -f mise.toml || -f .mise.toml ]]; then
+          command -v mise >/dev/null 2>&1 || {
+            echo "mise is required for this Terraform configuration." >&2
+            exit 1
+          }
+          MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES=none mise --locked install terraform
+          terraform_bin=$(MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES=none mise --locked which terraform)
+          export PATH="$(dirname "$terraform_bin"):$PATH"
+          echo "$(dirname "$terraform_bin")" >> "$GITHUB_PATH"
         # TODO: CCM-25293 Remove asdf compatibility.
         elif command -v asdf >/dev/null 2>&1; then
           if ! asdf plugin list | grep -qx terraform; then

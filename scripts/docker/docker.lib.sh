@@ -52,7 +52,6 @@ function docker-build() {
   for version in $(_get-all-effective-versions) latest; do
     docker tag "${DOCKER_IMAGE}:$(_get-effective-version)" "${DOCKER_IMAGE}:${version}"
   done
-  docker rmi --force "$(docker images | grep "<none>" | awk '{print $3}')" 2> /dev/null ||:
 }
 
 # Check test Docker image.
@@ -169,7 +168,9 @@ function docker-get-image-version-and-pull() {
   local resolved_version
   local -a versions_files
   repository_root=$(git rev-parse --show-toplevel)
-  if [ -n "${TOOL_VERSIONS:-}" ]; then
+  if [ -n "${DOCKER_VERSIONS:-}" ]; then
+    versions_files=("$DOCKER_VERSIONS")
+  elif [ -n "${TOOL_VERSIONS:-}" ]; then
     case "$TOOL_VERSIONS" in
       *.docker-versions*) versions_files=("$TOOL_VERSIONS" "${TOOL_VERSIONS/.docker-versions/.tool-versions}") ;;
       *.tool-versions*) versions_files=("${TOOL_VERSIONS/.tool-versions/.docker-versions}" "$TOOL_VERSIONS") ;;
@@ -234,12 +235,15 @@ function _replace-image-latest-by-specific-version() {
   local dir=${dir:-$PWD}
   local repository_root
   local versions_file
+  local image_reference
   local -a versions_files
   local dockerfile="${dir}/Dockerfile.effective"
   local build_datetime=${BUILD_DATETIME:-$(date -u +'%Y-%m-%dT%H:%M:%S%z')}
 
   repository_root=$(git rev-parse --show-toplevel)
-  if [ -n "${TOOL_VERSIONS:-}" ]; then
+  if [ -n "${DOCKER_VERSIONS:-}" ]; then
+    versions_files=("$DOCKER_VERSIONS")
+  elif [ -n "${TOOL_VERSIONS:-}" ]; then
     case "$TOOL_VERSIONS" in
       *.docker-versions*) versions_files=("$TOOL_VERSIONS" "${TOOL_VERSIONS/.docker-versions/.tool-versions}") ;;
       *.tool-versions*) versions_files=("${TOOL_VERSIONS/.tool-versions/.docker-versions}" "$TOOL_VERSIONS") ;;
@@ -264,7 +268,12 @@ function _replace-image-latest-by-specific-version() {
       line=$(echo "$line" | sed "s/^#\s*//; s/\s*#.*$//" | sed "s;docker/;;")
       name=$(echo "$line" | awk '{print $1}')
       version=$(echo "$line" | awk '{print $2}')
-      sed -i "s;\(FROM .*\)${name}:latest;\1${name}:${version};g" "$dockerfile"
+      if [[ "$version" == *@* ]]; then
+        image_reference="${name}@${version##*@}"
+      else
+        image_reference="${name}:${version}"
+      fi
+      sed -i "s;\(FROM .*\)${name}:latest;\1${image_reference};g" "$dockerfile"
     done
   fi
 

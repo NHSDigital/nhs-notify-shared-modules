@@ -7,6 +7,15 @@
 
 This repository provides shared resources to maintain consistency, security, and quality across all NHS Notify service repositories.
 
+## Setup
+
+Follow [PLAT-KOP-027 - Local Setup for Mise Prek](https://nhsd-confluence.digital.nhs.uk/spaces/RIS/pages/1559872281/PLAT-KOP-027+-+Local+Setup+for+Mise+Prek) for shared setup. From the repository root:
+
+```shell
+make config
+prek run --config scripts/config/pre-commit.yaml --all-files
+```
+
 ## Documentation
 
 > [View Full Documentation on GitHub Pages](https://nhsdigital.github.io/nhs-notify-shared-modules/)

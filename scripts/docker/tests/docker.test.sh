@@ -19,9 +19,15 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
   source ./scripts/docker/docker.lib.sh
-  cd ./scripts/docker/tests
+  local test_root="$PWD/scripts/docker/tests"
+  test_dir=$(mktemp -d "$test_root/.docker-test.XXXXXXXX")
+  trap 'rm -rf "$test_dir"' EXIT
+  cp "$test_root/Dockerfile" "$test_root/VERSION" "$test_root/.tool-versions.test" "$test_dir/"
+  cd "$test_dir"
+  unset DOCKER_VERSIONS
+  TOOL_VERSIONS="$test_root/.tool-versions.test"
 
-  DOCKER_IMAGE=repository-template/docker-test
+  DOCKER_IMAGE="repository-template/docker-test-$$"
   DOCKER_TITLE="Repository Template Docker Test"
 
   test-docker-suite-setup
@@ -29,6 +35,7 @@ function main() {
     test-docker-build \
     test-docker-image-from-signature \
     test-docker-legacy-tool-versions \
+    test-docker-empty-versions \
     test-docker-version-file \
     test-docker-test \
     test-docker-run \
@@ -40,7 +47,7 @@ function main() {
     {
       echo -n "$test"
       # shellcheck disable=SC2015
-      $test && echo " PASS" || { echo " FAIL"; ((status++)); }
+      $test && echo " PASS" || { echo " FAIL"; status=$((status + 1)); }
     }
   done
   echo "Total: ${#tests[@]}, Passed: $(( ${#tests[@]} - status )), Failed: $status"
@@ -67,7 +74,7 @@ function test-docker-build() {
   # Arrange
   export BUILD_DATETIME="2023-09-04T15:46:34+0000"
   # Act
-  docker-build > /dev/null 2>&1
+  docker-build
   # Assert
   docker image inspect "${DOCKER_IMAGE}:$(_get-effective-version)" > /dev/null 2>&1 && return 0 || return 1
 }
@@ -84,7 +91,7 @@ function test-docker-image-from-signature() {
   TOOL_VERSIONS="$test_root/.docker-versions.test" _replace-image-latest-by-specific-version || result=$?
   # Assert
   if [ "$result" -eq 0 ]; then
-    grep -q "FROM python:.*-alpine.*@sha256:.*" Dockerfile.effective || result=$?
+    grep -q '^FROM python@sha256:0135ae6442d1269379860b361760ad2cf6ab7c403d21935a8015b48d5bf78a86$' Dockerfile.effective || result=$?
   fi
   rm -rf "$test_root"
   return "$result"
@@ -95,7 +102,6 @@ function test-docker-legacy-tool-versions() {
   local legacy_root
   legacy_root=$(mktemp -d)
   git -C "$legacy_root" init -q || return 1
-  git -C "$legacy_root" -c user.name=test -c user.email=test@example.com commit --allow-empty -qm test || return 1
   cp Dockerfile "$legacy_root/Dockerfile"
   cp .tool-versions.test "$legacy_root/.tool-versions"
   cp Dockerfile "$legacy_root/Dockerfile.effective"
@@ -103,19 +109,31 @@ function test-docker-legacy-tool-versions() {
   (
     cd "$legacy_root" || exit 1
     unset TOOL_VERSIONS
+    git() {
+      if [[ "${1:-}" == rev-parse && "${2:-}" == --short && "${3:-}" == HEAD ]]; then
+        printf '%s\n' testhash
+      else
+        command git "$@"
+      fi
+    }
     _replace-image-latest-by-specific-version
-    grep -q "FROM python:.*-alpine.*@sha256:.*" Dockerfile.effective || exit 1
+    grep -q '^FROM python@sha256:0135ae' Dockerfile.effective || exit 1
     cp Dockerfile Dockerfile.effective
     TOOL_VERSIONS="$legacy_root/.docker-versions" _replace-image-latest-by-specific-version
-    grep -q "FROM python:.*-alpine.*@sha256:.*" Dockerfile.effective || exit 1
+    grep -q '^FROM python@sha256:0135ae' Dockerfile.effective || exit 1
     printf '%s\n' '# docker/python 9.9-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > .docker-versions
     cp Dockerfile Dockerfile.effective
     _replace-image-latest-by-specific-version
-    grep -q "FROM python:9.9-alpine@sha256:aaaaaaaa" Dockerfile.effective || exit 1
+    grep -q '^FROM python@sha256:aaaaaaaa' Dockerfile.effective || exit 1
+    printf '%s\n' '# docker/python 8.8-alpine@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' > explicit-versions
+    cp Dockerfile Dockerfile.effective
+    DOCKER_VERSIONS="$legacy_root/explicit-versions" _replace-image-latest-by-specific-version
+    grep -q '^FROM python@sha256:cccccccc' Dockerfile.effective || exit 1
     docker() {
       case "$1" in
         images) return 0 ;;
         pull | tag) return 0 ;;
+        *) return 1 ;;
       esac
     }
     name="python" docker-get-image-version-and-pull | grep -q "python:9\\.9-alpine@sha256:"
@@ -125,40 +143,17 @@ function test-docker-legacy-tool-versions() {
   return "$result"
 }
 
-function test-docker-legacy-tool-versions() {
+function test-docker-empty-versions() (
 
-  local legacy_root
-  legacy_root=$(mktemp -d)
-  git -C "$legacy_root" init -q || return 1
-  git -C "$legacy_root" -c user.name=test -c user.email=test@example.com commit --allow-empty -qm test || return 1
-  cp Dockerfile "$legacy_root/Dockerfile"
-  cp .docker-versions.test "$legacy_root/.tool-versions"
-  cp Dockerfile "$legacy_root/Dockerfile.effective"
-
-  (
-    cd "$legacy_root" || exit 1
-    unset TOOL_VERSIONS
-    _replace-image-latest-by-specific-version
-    grep -q "FROM python:.*-alpine.*@sha256:.*" Dockerfile.effective || exit 1
-    cp Dockerfile Dockerfile.effective
-    TOOL_VERSIONS="$legacy_root/.docker-versions" _replace-image-latest-by-specific-version
-    grep -q "FROM python:.*-alpine.*@sha256:.*" Dockerfile.effective || exit 1
-    printf '%s\n' '# docker/python 9.9-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > .docker-versions
-    cp Dockerfile Dockerfile.effective
-    _replace-image-latest-by-specific-version
-    grep -q "FROM python:9.9-alpine@sha256:aaaaaaaa" Dockerfile.effective || exit 1
-    docker() {
-      case "$1" in
-        images) return 0 ;;
-        pull | tag) return 0 ;;
-      esac
-    }
-    name="python" docker-get-image-version-and-pull | grep -q "python:9\\.9-alpine@sha256:"
-  )
-  local result=$?
-  rm -rf "$legacy_root"
-  return "$result"
-}
+  printf '%s\n' '# unrelated comment' > "$test_dir/empty-versions"
+  DOCKER_VERSIONS="$test_dir/empty-versions"
+  cp Dockerfile Dockerfile.effective
+  _replace-image-latest-by-specific-version
+  grep -q '^FROM python:latest$' Dockerfile.effective || return 1
+  docker() { case "$1" in images) printf '%s\n' 'missing:latest' ;; *) return 1 ;; esac; }
+  name=missing
+  [[ "$(docker-get-image-version-and-pull)" == missing:latest ]]
+)
 
 function test-docker-version-file() {
 
@@ -206,19 +201,14 @@ function test-docker-clean() {
   docker image inspect "${DOCKER_IMAGE}:${version}" > /dev/null 2>&1 && return 1 || return 0
 }
 
-function test-docker-get-image-version-and-pull() {
+function test-docker-get-image-version-and-pull() (
 
   # Arrange
-  name="ghcr.io/nhs-england-tools/github-runner-image"
-  match_version=".*-rt.*"
+  name="python"
+  docker() { case "$1" in images) printf '%s\n' 'python 3.11.4-alpine3.18' ;; *) return 1 ;; esac; }
   # Act
-  docker-get-image-version-and-pull > /dev/null 2>&1
-  # Assert
-  docker images \
-    --filter=reference="$name" \
-    --format "{{.Tag}}" \
-  | grep -vq "<none>"
-}
+  [[ "$(docker-get-image-version-and-pull)" == 'python:3.11.4-alpine3.18@sha256:0135ae6442d1269379860b361760ad2cf6ab7c403d21935a8015b48d5bf78a86' ]]
+)
 
 # ==============================================================================
 
