@@ -1,0 +1,11 @@
+{
+  "name": "notify-lambda-artefacts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "package:lambda-builds": "node --experimental-strip-types package-lambda-builds.ts"
+  },
+  "dependencies": {
+    "@zip.js/zip.js": "2.25.1"
+  }
+}
