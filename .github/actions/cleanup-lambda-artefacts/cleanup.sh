@@ -17,6 +17,7 @@ if [[ -n "$pull_request" || "${GITHUB_EVENT_NAME:-}" == pull_request_target ]]; 
 fi
 
 action_dir=$(dirname "${BASH_SOURCE[0]}")
+source "$action_dir/../../../scripts/artefacts/lambda-bundle.sh"
 repo=${GITHUB_REPOSITORY,,}
 org=${repo%%/*}
 repo_name=${repo#*/}
@@ -34,10 +35,7 @@ if [[ ! "$default_commit" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 default_tag="sha-$default_commit"
-# Match the branch alias written by publish-lambda-artefacts.sh.
-default_branch_prefix=$(printf '%s' "$default_branch" | LC_ALL=C tr '[:upper:]' '[:lower:]' |
-  LC_ALL=C sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//')
-default_branch_prefix=${default_branch_prefix:-branch}
+default_branch_prefix=$(lambda_branch_prefix "$default_branch")
 prefix_length=$((127 - ${#default_tag}))
 default_branch_prefix=${default_branch_prefix:0:prefix_length}
 release_tags=$(gh api "repos/$repo/releases?per_page=100" --paginate --slurp |
@@ -67,49 +65,29 @@ classify_versions() {
       -f "$action_dir/classify-versions.jq"
 }
 
-bundle_images() {
-  local reference="$registry/$bundle_package@$1"
-  local manifest_layer manifest
-  manifest_layer=$("$oras" manifest fetch "$reference" | jq -ser '
-    select(length == 1) | first
-    | select(.artifactType == "application/vnd.nhs-notify.lambda-builds.v1")
-    | [.layers[] | select(.annotations["org.opencontainers.image.title"] == "manifest.json")]
-    | select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))') || return 1
-  manifest=$("$oras" blob fetch --output - "$registry/$bundle_package@$manifest_layer") || return 1
-  jq -sce --arg prefix "$registry/$repo_name" '
-    def valid_image:
-      (.key | test("^[a-z0-9]+([-_][a-z0-9]+)*$"))
-      and ((.value | split("@")) as [$repository, $digest, $extra]
-        | $repository == ($prefix + "-" + .key)
-          and $extra == null
-          and ($digest | type == "string" and test("^sha256:[0-9a-f]{64}$")));
-    select(length == 1) | first | select(.schemaVersion == 1)
-    | .images | objects | select(all(to_entries[]; valid_image))' <<< "$manifest"
-}
-
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 plan="$scratch/candidates.tsv"
 protected_images="$scratch/protected-images"
 image_packages="$scratch/image-packages"
+: > "$plan"
 : > "$protected_images"
 : > "$image_packages"
 
 bundle_versions=$(classify_versions "$bundle_package")
-jq -r --arg package "$bundle_package" '
-  .[] | select(.expire) | [$package, .id, .digest] | @tsv' <<< "$bundle_versions" > "$plan"
-
-bundles=$(jq -r '.[] | [.digest, .expire] | @tsv' <<< "$bundle_versions")
+bundles=$(jq -r '.[] | [.id, .digest, .expire] | @tsv' <<< "$bundle_versions")
 echo "Reading image references from published bundles." >&2
-while IFS=$'\t' read -r digest expires; do
-  [[ -n "$digest" ]] || continue
-  if ! images=$(bundle_images "$digest"); then
+while IFS=$'\t' read -r id digest expires; do
+  [[ -n "$id" ]] || continue
+  if ! manifest=$(read_lambda_bundle_manifest "$oras" "$registry/$bundle_package@$digest" "$registry/$repo_name"); then
     echo "Could not read the image references for bundle $bundle_package@$digest." >&2
     exit 1
   fi
-  jq -r '.[] | split("@")[0] | split("/")[-1]' <<< "$images" >> "$image_packages"
-  if [[ "$expires" == false ]]; then
-    jq -r '.[]' <<< "$images" >> "$protected_images"
+  jq -r '.images[] | split("@")[0] | split("/")[-1]' <<< "$manifest" >> "$image_packages"
+  if [[ "$expires" == true ]]; then
+    printf '%s\t%s\t%s\n' "$bundle_package" "$id" "$digest" >> "$plan"
+  else
+    jq -r '.images[]' <<< "$manifest" >> "$protected_images"
   fi
 done <<< "$bundles"
 

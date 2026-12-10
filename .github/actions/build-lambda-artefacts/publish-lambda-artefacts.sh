@@ -1,29 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 shopt -s nullglob
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/artefacts/lambda-bundle.sh"
 
 build_dir=${1:?Bundle build directory is required}
 commit=$(git rev-parse HEAD)
-tag=${ARTEFACT_TAG:-sha-$commit}
-if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-  echo "Invalid OCI artefact tag: $tag" >&2
-  exit 1
-fi
+tag=$(lambda_artefact_tag "$commit")
 
 oras=$(mise --locked which oras)
 registry_repo="ghcr.io/${GITHUB_REPOSITORY,,}"
 source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 bundle="$registry_repo-lambda-builds:$tag"
-manifest="$build_dir/manifest.json"
-scratch=$(mktemp -d "$RUNNER_TEMP/lambda-publish.XXXXXX")
-trap 'rm -rf -- "$scratch"' EXIT
+manifest_file="$build_dir/manifest.json"
+resolve_error=$(mktemp)
+trap 'rm -f -- "$resolve_error"' EXIT
 
 resolve_existing() {
   local reference=$1
-  if ! "$oras" resolve --full-reference "$reference" 2>"$scratch/resolve-error"; then
-    if ! grep -Eiq 'not found|404' "$scratch/resolve-error"; then
+  if ! "$oras" resolve --full-reference "$reference" 2>"$resolve_error"; then
+    if ! grep -Eiq 'not found|404' "$resolve_error"; then
       echo "Could not resolve $reference." >&2
-      cat "$scratch/resolve-error" >&2
+      cat "$resolve_error" >&2
       return 1
     fi
   fi
@@ -34,9 +31,7 @@ branch_tag() {
   [[ -n "$branch" ]] || return 0
 
   local prefix version="$tag" version_hash prefix_length
-  prefix=$(printf '%s' "$branch" | LC_ALL=C tr '[:upper:]' '[:lower:]' |
-    LC_ALL=C sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//')
-  prefix=${prefix:-branch}
+  prefix=$(lambda_branch_prefix "$branch") || return
   if [[ -n "${PR_NUMBER:-}" ]]; then
     prefix="pr-$PR_NUMBER-$prefix"
   fi
@@ -49,27 +44,9 @@ branch_tag() {
   printf '%s-%s\n' "${prefix:0:prefix_length}" "$version"
 }
 
-tag_published_artefacts() {
-  local bundle_ref=$1 published_manifest=$2
-  local references reference alias existing
-  [[ -n "$discovery_tag" ]] || return 0
-
-  references=$(jq -r --arg bundle "$bundle_ref" '.images[], $bundle' "$published_manifest")
-  while IFS= read -r reference; do
-    alias="${reference%@*}:$discovery_tag"
-    existing=$(resolve_existing "$alias")
-    if [[ -z "$existing" ]]; then
-      "$oras" tag "$reference" "$discovery_tag"
-    elif [[ "$existing" != "$reference" ]]; then
-      echo "Discovery tag $alias already points to a different digest." >&2
-      return 1
-    fi
-  done <<< "$references"
-}
-
 publish_image() {
   local image=$1
-  local reference config_digest image_commit
+  local reference image_commit
   reference=$(resolve_existing "$image") || return
   if [[ -z "$reference" ]]; then
     docker push "$image" >&2 || return
@@ -77,8 +54,7 @@ publish_image() {
     return
   fi
 
-  config_digest=$("$oras" manifest fetch "$reference" | jq -er '.config.digest') || return
-  image_commit=$("$oras" blob fetch --output - "${reference%@*}@$config_digest" |
+  image_commit=$("$oras" manifest fetch-config "$reference" |
     jq -er '.config.Labels["org.opencontainers.image.revision"]') || return
   if [[ "$image_commit" != "$commit" ]]; then
     echo "Image tag $image belongs to commit $image_commit. Expected $commit." >&2
@@ -90,39 +66,50 @@ publish_image() {
 discovery_tag=$(branch_tag)
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-existing_bundle=$(resolve_existing "$bundle")
-if [[ -n "$existing_bundle" ]]; then
-  "$oras" pull "$existing_bundle" -o "$scratch"
-  if ! jq -e --arg commit "$commit" '.commit == $commit' "$scratch/manifest.json" >/dev/null; then
+bundle_ref=$(resolve_existing "$bundle")
+if [[ -n "$bundle_ref" ]]; then
+  if ! manifest=$(read_lambda_bundle_manifest "$oras" "$bundle_ref" "$registry_repo"); then
+    echo "Could not read the existing Lambda bundle manifest at $bundle_ref." >&2
+    exit 1
+  fi
+  if ! jq -e --arg commit "$commit" '.commit == $commit' <<< "$manifest" >/dev/null; then
     echo "Artefact tag $tag already points to a different source commit." >&2
     exit 1
   fi
-  echo "Using the existing Lambda bundle at $existing_bundle"
-  tag_published_artefacts "$existing_bundle" "$scratch/manifest.json"
-  exit 0
+  echo "Using the existing Lambda bundle at $bundle_ref"
+else
+  manifest=$(cat "$manifest_file")
+  for dockerfile in lambdas/*/Dockerfile; do
+    folder=${dockerfile%/Dockerfile}
+    name=${folder##*/}
+    image_ref=$(publish_image "$registry_repo-$name:$tag")
+    echo "Recording $name image $image_ref"
+    manifest=$(jq --arg name "$name" --arg image "$image_ref" '.images[$name] = $image' <<< "$manifest")
+  done
+  printf '%s\n' "$manifest" > "$manifest_file"
+
+  cd "$build_dir"
+  zips=(*.zip)
+  if (( ${#zips[@]} == 0 )); then
+    echo "No Lambda ZIPs found in $build_dir." >&2
+    exit 1
+  fi
+  echo "Publishing Lambda bundle $bundle"
+  "$oras" push --artifact-type application/vnd.nhs-notify.lambda-builds.v1 \
+    --annotation "org.opencontainers.image.source=$source_url" \
+    "$bundle" manifest.json:application/json "${zips[@]}"
 fi
 
-for dockerfile in lambdas/*/Dockerfile; do
-  folder=${dockerfile%/Dockerfile}
-  name=${folder##*/}
-  image_ref=$(publish_image "$registry_repo-$name:$tag")
-  echo "Recording $name image $image_ref"
-  jq --arg name "$name" --arg image "$image_ref" '.images[$name] = $image' \
-    "$manifest" > "$build_dir/manifest.tmp"
-  mv "$build_dir/manifest.tmp" "$manifest"
-done
-
-cd "$build_dir"
-zips=(*.zip)
-if (( ${#zips[@]} == 0 )); then
-  echo "No Lambda ZIPs found in $build_dir." >&2
-  exit 1
-fi
-echo "Publishing Lambda bundle $bundle"
-"$oras" push --artifact-type application/vnd.nhs-notify.lambda-builds.v1 \
-  --annotation "org.opencontainers.image.source=$source_url" \
-  "$bundle" manifest.json:application/json "${zips[@]}"
-if [[ -n "$discovery_tag" ]]; then
-  bundle_ref=$("$oras" resolve --full-reference "$bundle")
-  tag_published_artefacts "$bundle_ref" manifest.json
-fi
+[[ -n "$discovery_tag" ]] || exit 0
+bundle_ref=${bundle_ref:-$("$oras" resolve --full-reference "$bundle")}
+references=$(jq -r --arg bundle "$bundle_ref" '.images[], $bundle' <<< "$manifest")
+while IFS= read -r reference; do
+  alias="${reference%@*}:$discovery_tag"
+  existing=$(resolve_existing "$alias")
+  if [[ -z "$existing" ]]; then
+    "$oras" tag "$reference" "$discovery_tag"
+  elif [[ "$existing" != "$reference" ]]; then
+    echo "Discovery tag $alias already points to a different digest." >&2
+    exit 1
+  fi
+done <<< "$references"

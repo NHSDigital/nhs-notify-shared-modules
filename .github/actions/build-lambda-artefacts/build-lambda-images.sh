@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 shopt -s nullglob
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/artefacts/lambda-bundle.sh"
 
 dockerfiles=(lambdas/*/Dockerfile)
 if (( ${#dockerfiles[@]} == 0 )); then
@@ -9,11 +10,7 @@ if (( ${#dockerfiles[@]} == 0 )); then
 fi
 
 commit=$(git rev-parse HEAD)
-tag=${ARTEFACT_TAG:-sha-$commit}
-if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-  echo "Invalid OCI artefact tag: $tag" >&2
-  exit 1
-fi
+tag=$(lambda_artefact_tag "$commit")
 registry_repo="ghcr.io/${GITHUB_REPOSITORY,,}"
 source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 

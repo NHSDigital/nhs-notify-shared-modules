@@ -35,9 +35,10 @@ package_lambda() {
 
   echo "Packaging $name from $dist"
   mkdir -p "$staging"
+  : > "$zip_entries"
   (
     cd "$dist"
-    find . \( -type f -o -type l \) -print0 > "$build_files"
+    find . \( -type f -o -type l \) -print0 | sort -z > "$build_files"
     while IFS= read -r -d '' file; do
       [[ "$file" != "./$name.zip" && -f "$file" ]] || continue
       target="$staging/${file#./}"
@@ -46,12 +47,12 @@ package_lambda() {
       # Use regular files with normalized permissions and the earliest ZIP timestamp.
       chmod a=rX,u+w "$target"
       touch -t 198001010000 "$target"
+      printf '%s\0' "$file" >> "$zip_entries"
     done < "$build_files"
   )
 
   (
     cd "$staging"
-    find . -type f -print0 | sort -z > "$zip_entries"
     if [[ ! -s "$zip_entries" ]]; then
       echo "$dist contains no build outputs. Run the Lambda build first." >&2
       exit 1
