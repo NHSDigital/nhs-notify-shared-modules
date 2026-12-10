@@ -18,7 +18,7 @@ package_api="orgs/$org/packages"
 bundle_package="$repo_name-lambda-builds"
 source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 
-echo "Looking up GHCR packages and protected tags for $repo (dry run: $dry_run)." >&2
+echo "Looking up protected tags for $repo (dry run: $dry_run)." >&2
 default_branch=$(gh api "repos/$repo" --jq '.default_branch')
 encoded_branch=$(jq -rn --arg ref "$default_branch" '$ref | @uri')
 default_commit=$(gh api "repos/$repo/commits/$encoded_branch" --jq '.sha')
@@ -29,16 +29,6 @@ fi
 release_tags=$(gh api "repos/$repo/releases?per_page=100" --paginate --slurp |
   jq -c '[.[][] | select(.draft == false and .published_at != null) | .tag_name]')
 cutoff=$(( $(date -u +%s) - retention_days * 86400 ))
-packages=$(gh api "$package_api?package_type=container&per_page=100" --paginate --slurp |
-  jq -r --arg repo "$repo" --arg prefix "$repo_name-" '
-    .[][]
-    | select((.repository.full_name // "" | ascii_downcase) == $repo)
-    | .name
-    | select(startswith($prefix) and test("^[a-z0-9][a-z0-9_.-]*$"))')
-if ! grep -Fxq "$bundle_package" <<< "$packages"; then
-  echo "The GHCR bundle package $bundle_package is not linked to $repo or is inaccessible." >&2
-  exit 1
-fi
 
 printf '%s' "$GH_TOKEN" | "$oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
@@ -74,25 +64,31 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 plan="$scratch/candidates.tsv"
 protected_images="$scratch/protected-images"
+image_packages="$scratch/image-packages"
 : > "$protected_images"
+: > "$image_packages"
 
 bundle_versions=$(classify_versions "$bundle_package")
 jq -r --arg package "$bundle_package" '
   .[] | select(.expire) | [$package, .id, .digest] | @tsv' <<< "$bundle_versions" > "$plan"
 
-retained_bundles=$(jq -r '.[] | select(.expire | not) | .digest' <<< "$bundle_versions")
-echo "Reading image references from retained bundles." >&2
-while IFS= read -r digest; do
+bundles=$(jq -r '.[] | [.digest, .expire] | @tsv' <<< "$bundle_versions")
+echo "Reading image references from published bundles." >&2
+while IFS=$'\t' read -r digest expires; do
   [[ -n "$digest" ]] || continue
   if ! images=$(bundle_images "$digest"); then
-    echo "Could not read the image references for retained bundle $bundle_package@$digest." >&2
+    echo "Could not read the image references for bundle $bundle_package@$digest." >&2
     exit 1
   fi
-  jq -r '.[]' <<< "$images" >> "$protected_images"
-done <<< "$retained_bundles"
+  jq -r '.[] | split("@")[0] | split("/")[-1]' <<< "$images" >> "$image_packages"
+  if [[ "$expires" == false ]]; then
+    jq -r '.[]' <<< "$images" >> "$protected_images"
+  fi
+done <<< "$bundles"
 
+packages=$(sort -u "$image_packages")
 while IFS= read -r package; do
-  [[ "$package" == "$bundle_package" ]] && continue
+  [[ -n "$package" ]] || continue
   versions=$(classify_versions "$package")
   candidates=$(jq -r '.[] | select(.expire) | [.id, .digest, .commit_tag] | @tsv' <<< "$versions")
   while IFS=$'\t' read -r id digest tag; do
@@ -102,8 +98,7 @@ while IFS= read -r package; do
       continue
     fi
 
-    # Repository ownership also covers other packages. Check the labels set by
-    # the Lambda publisher before treating a version as one of our images.
+    # Verify provenance for older versions of a package referenced in a bundle.
     config_digest=$("$oras" manifest fetch "$reference" | jq -r '
       .config.digest // "" | select(test("^sha256:[0-9a-f]{64}$"))')
     [[ -n "$config_digest" ]] || continue
