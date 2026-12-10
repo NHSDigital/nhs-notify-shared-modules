@@ -1,5 +1,5 @@
 module "s3bucket_event_cache" {
-  source = "https://github.com/NHSDigital/nhs-notify-shared-modules/releases/download/5.1.1/terraform-s3bucket.zip"
+  source = "https://github.com/NHSDigital/nhs-notify-shared-modules/releases/download/6.2.1/terraform-s3bucket.zip"
 
   count = var.enable_event_cache ? 1 : 0
 
@@ -15,26 +15,7 @@ module "s3bucket_event_cache" {
   force_destroy = var.force_destroy
   versioning    = true
 
-  lifecycle_rules = [
-    {
-      enabled = true
-
-      noncurrent_version_transition = [
-        {
-          noncurrent_days = "30"
-          storage_class   = "STANDARD_IA"
-        }
-      ]
-
-      noncurrent_version_expiration = {
-        noncurrent_days = "90"
-      }
-
-      abort_incomplete_multipart_upload = {
-        days = "1"
-      }
-    }
-  ]
+  lifecycle_rules = local.event_cache_lifecycle_rules
 
   policy_documents = [
     data.aws_iam_policy_document.s3bucket_event_cache[0].json
@@ -52,8 +33,7 @@ module "s3bucket_event_cache" {
   }
 
   default_tags = {
-    Name                       = "Event Cache Storage"
-    NHSE-Enable-S3-Backup-Acct = "True"
+    Name = "Event Cache Storage"
   }
 }
 

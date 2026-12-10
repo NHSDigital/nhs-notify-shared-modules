@@ -39,7 +39,7 @@ jobs:
 
 ### What Gets Installed
 
-- asdf/mise tools from `.tool-versions`
+- Tools from the repository's version-manager configuration
 - Ruby gems via Bundler
 - Node packages via npm/pnpm
 - Python packages via pip
