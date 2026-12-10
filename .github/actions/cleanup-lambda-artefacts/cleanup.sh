@@ -4,9 +4,16 @@ set -euo pipefail
 oras=${1:?Path to ORAS is required}
 retention_days=${RETENTION_DAYS:-30}
 dry_run=${DRY_RUN:-true}
+pull_request=${CLEANUP_PULL_REQUEST:-}
 if [[ ! "$retention_days" =~ ^[1-9][0-9]{0,3}$ || ! "$dry_run" =~ ^(true|false)$ ]]; then
   echo "RETENTION_DAYS must be a positive integer and DRY_RUN must be true or false." >&2
   exit 1
+fi
+if [[ -n "$pull_request" || "${GITHUB_EVENT_NAME:-}" == pull_request_target ]]; then
+  if [[ ! "$pull_request" =~ ^[1-9][0-9]*$ ]]; then
+    echo "PR cleanup requires a valid pull request number." >&2
+    exit 1
+  fi
 fi
 
 action_dir=$(dirname "${BASH_SOURCE[0]}")
@@ -26,9 +33,27 @@ if [[ ! "$default_commit" =~ ^[0-9a-f]{40}$ ]]; then
   echo "Could not resolve the default branch commit for $repo." >&2
   exit 1
 fi
+default_tag="sha-$default_commit"
+# Match the branch alias written by publish-lambda-artefacts.sh.
+default_branch_prefix=$(printf '%s' "$default_branch" | LC_ALL=C tr '[:upper:]' '[:lower:]' |
+  LC_ALL=C sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//')
+default_branch_prefix=${default_branch_prefix:-branch}
+prefix_length=$((127 - ${#default_tag}))
+default_branch_prefix=${default_branch_prefix:0:prefix_length}
 release_tags=$(gh api "repos/$repo/releases?per_page=100" --paginate --slurp |
   jq -c '[.[][] | select(.draft == false and .published_at != null) | .tag_name]')
 cutoff=$(( $(date -u +%s) - retention_days * 86400 ))
+
+open_pull_requests='[]'
+if [[ -n "$pull_request" ]]; then
+  echo "Checking which pull requests are still open before cleaning up PR #$pull_request." >&2
+  open_pull_requests=$(gh api "repos/$repo/pulls?state=open&per_page=100" --paginate --slurp |
+    jq -c '[.[][] | .number | tostring]')
+  if jq -e --arg number "$pull_request" 'index($number) != null' <<< "$open_pull_requests" >/dev/null; then
+    echo "PR #$pull_request is open. Keeping its Lambda artefacts."
+    exit 0
+  fi
+fi
 
 printf '%s' "$GH_TOKEN" | "$oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
@@ -36,8 +61,10 @@ classify_versions() {
   local package=$1
   echo "Checking versions of $package." >&2
   gh api "$package_api/container/$package/versions?per_page=100" --paginate --slurp |
-    jq -ce --arg default_tag "sha-$default_commit" --argjson cutoff "$cutoff" \
-      --argjson release_tags "$release_tags" -f "$action_dir/classify-versions.jq"
+    jq -ce --arg default_tag "$default_tag" --arg default_branch_prefix "$default_branch_prefix" \
+      --argjson cutoff "$cutoff" --argjson release_tags "$release_tags" \
+      --arg pull_request "$pull_request" --argjson open_pull_requests "$open_pull_requests" \
+      -f "$action_dir/classify-versions.jq"
 }
 
 bundle_images() {
@@ -119,7 +146,11 @@ report() {
 }
 
 count=$(wc -l < "$plan" | tr -d '[:space:]')
-report "GHCR retention for $repo: $count version(s) eligible after $retention_days days."
+if [[ -n "$pull_request" ]]; then
+  report "GHCR retention for $repo: $count version(s) eligible for closed PR #$pull_request."
+else
+  report "GHCR retention for $repo: $count version(s) eligible after $retention_days days."
+fi
 report ""
 while IFS=$'\t' read -r package id digest; do
   if [[ "$dry_run" == true ]]; then

@@ -1,10 +1,13 @@
 name: "Clean up Lambda artefacts"
-description: "Report or delete old non-release Lambda bundle and image versions in GHCR"
+description: "Clean up expired or closed-PR Lambda bundle and image versions in GHCR"
 
 inputs:
   retention-days:
     description: "Minimum age of a commit build before it can be deleted"
     default: "30"
+  pull-request:
+    description: "Closed PR number to clean up immediately, regardless of build age"
+    default: ""
   dry-run:
     description: "Report eligible versions without deleting them"
     default: "true"
@@ -17,6 +20,7 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         RETENTION_DAYS: ${{ inputs.retention-days }}
+        CLEANUP_PULL_REQUEST: ${{ inputs.pull-request }}
         DRY_RUN: ${{ inputs.dry-run }}
       run: |
         mise install --locked oras
