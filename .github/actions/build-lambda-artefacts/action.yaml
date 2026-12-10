@@ -34,7 +34,7 @@ runs:
       env:
         ARTEFACT_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
         FAIL_ON_IMAGE_VULNERABILITIES: ${{ github.event_name == 'pull_request' && steps.dependency-check.outputs.skip != 'true' }}
-      run: bash "$GITHUB_ACTION_PATH/lambda-images.sh" build
+      run: bash "$GITHUB_ACTION_PATH/build-lambda-images.sh"
 
     - name: "Publish Lambda artefacts"
       if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
@@ -46,4 +46,4 @@ runs:
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         mise install --locked oras
-        bash "$GITHUB_ACTION_PATH/lambda-images.sh" publish "$RUNNER_TEMP/lambda-builds"
+        bash "$GITHUB_ACTION_PATH/publish-lambda-artefacts.sh" "$RUNNER_TEMP/lambda-builds"

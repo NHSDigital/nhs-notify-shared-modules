@@ -14,27 +14,26 @@ checksums="$scratch/checksums"
 touch "$checksums"
 mkdir -p "$bundle_dir"
 
-for workspace in "$source_dir"/lambdas/*; do
-  [[ -f "$workspace/package.json" ]] || continue
-  builds_archive=$(jq -r '(.scripts // {}) | has("build:archive")' "$workspace/package.json")
-  [[ "$builds_archive" == true ]] || continue
-
-  name=${workspace##*/}
+package_lambda() {
+  local workspace=$1
+  local name=${workspace##*/}
   if [[ ! "$name" =~ ^[a-z0-9]+([-_][a-z0-9]+)*$ ]]; then
     echo "Unsupported Lambda folder name: $name" >&2
-    exit 1
+    return 1
   fi
 
-  dist="$workspace/dist"
-  staging="$scratch/payloads/$name"
-  archive="$scratch/$name.zip"
-  build_files="$scratch/build-files"
-  zip_entries="$scratch/zip-entries"
+  local dist="$workspace/dist"
+  local staging="$scratch/payloads/$name"
+  local archive="$scratch/$name.zip"
+  local build_files="$scratch/build-files"
+  local zip_entries="$scratch/zip-entries"
+  local file target checksum
   if [[ ! -d "$dist" ]]; then
     echo "$dist contains no build outputs. Run the Lambda build first." >&2
-    exit 1
+    return 1
   fi
 
+  echo "Packaging $name from $dist"
   mkdir -p "$staging"
   (
     cd "$dist"
@@ -64,6 +63,14 @@ for workspace in "$source_dir"/lambdas/*; do
   cp "$archive" "$bundle_dir/$name.zip"
   checksum=$(shasum -a 256 < "$archive")
   printf '%s\t%s\n' "$name.zip" "${checksum%% *}" >> "$checksums"
+}
+
+for workspace in "$source_dir"/lambdas/*; do
+  [[ -f "$workspace/package.json" ]] || continue
+  builds_archive=$(jq -r '(.scripts // {}) | has("build:archive")' "$workspace/package.json")
+  if [[ "$builds_archive" == true ]]; then
+    package_lambda "$workspace"
+  fi
 done
 
 if [[ ! -s "$checksums" ]]; then
