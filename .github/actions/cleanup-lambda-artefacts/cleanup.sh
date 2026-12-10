@@ -2,18 +2,11 @@
 set -euo pipefail
 
 oras=${1:?Path to ORAS is required}
-retention_days=${RETENTION_DAYS:-30}
 dry_run=${DRY_RUN:-true}
 pull_request=${CLEANUP_PULL_REQUEST:-}
-if [[ ! "$retention_days" =~ ^[1-9][0-9]{0,3}$ || ! "$dry_run" =~ ^(true|false)$ ]]; then
-  echo "RETENTION_DAYS must be a positive integer and DRY_RUN must be true or false." >&2
+if [[ ! "$pull_request" =~ ^[1-9][0-9]*$ || ! "$dry_run" =~ ^(true|false)$ ]]; then
+  echo "PR cleanup requires a valid pull request number and DRY_RUN must be true or false." >&2
   exit 1
-fi
-if [[ -n "$pull_request" || "${GITHUB_EVENT_NAME:-}" == pull_request_target ]]; then
-  if [[ ! "$pull_request" =~ ^[1-9][0-9]*$ ]]; then
-    echo "PR cleanup requires a valid pull request number." >&2
-    exit 1
-  fi
 fi
 
 action_dir=$(dirname "${BASH_SOURCE[0]}")
@@ -40,17 +33,13 @@ prefix_length=$((127 - ${#default_tag}))
 default_branch_prefix=${default_branch_prefix:0:prefix_length}
 release_tags=$(gh api "repos/$repo/releases?per_page=100" --paginate --slurp |
   jq -c '[.[][] | select(.draft == false and .published_at != null) | .tag_name]')
-cutoff=$(( $(date -u +%s) - retention_days * 86400 ))
 
-open_pull_requests='[]'
-if [[ -n "$pull_request" ]]; then
-  echo "Checking which pull requests are still open before cleaning up PR #$pull_request." >&2
-  open_pull_requests=$(gh api "repos/$repo/pulls?state=open&per_page=100" --paginate --slurp |
-    jq -c '[.[][] | .number | tostring]')
-  if jq -e --arg number "$pull_request" 'index($number) != null' <<< "$open_pull_requests" >/dev/null; then
-    echo "PR #$pull_request is open. Keeping its Lambda artefacts."
-    exit 0
-  fi
+echo "Checking which pull requests are still open before cleaning up PR #$pull_request." >&2
+open_pull_requests=$(gh api "repos/$repo/pulls?state=open&per_page=100" --paginate --slurp |
+  jq -c '[.[][] | .number | tostring]')
+if jq -e --arg number "$pull_request" 'index($number) != null' <<< "$open_pull_requests" >/dev/null; then
+  echo "PR #$pull_request is open. Keeping its Lambda artefacts."
+  exit 0
 fi
 
 printf '%s' "$GH_TOKEN" | "$oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -60,7 +49,7 @@ classify_versions() {
   echo "Checking versions of $package." >&2
   gh api "$package_api/container/$package/versions?per_page=100" --paginate --slurp |
     jq -ce --arg default_tag "$default_tag" --arg default_branch_prefix "$default_branch_prefix" \
-      --argjson cutoff "$cutoff" --argjson release_tags "$release_tags" \
+      --argjson release_tags "$release_tags" \
       --arg pull_request "$pull_request" --argjson open_pull_requests "$open_pull_requests" \
       -f "$action_dir/classify-versions.jq"
 }
@@ -68,9 +57,11 @@ classify_versions() {
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 plan="$scratch/candidates.tsv"
+bundle_plan="$scratch/bundles.tsv"
 protected_images="$scratch/protected-images"
 image_packages="$scratch/image-packages"
 : > "$plan"
+: > "$bundle_plan"
 : > "$protected_images"
 : > "$image_packages"
 
@@ -85,7 +76,7 @@ while IFS=$'\t' read -r id digest expires; do
   fi
   jq -r '.images[] | split("@")[0] | split("/")[-1]' <<< "$manifest" >> "$image_packages"
   if [[ "$expires" == true ]]; then
-    printf '%s\t%s\t%s\n' "$bundle_package" "$id" "$digest" >> "$plan"
+    printf '%s\t%s\t%s\n' "$bundle_package" "$id" "$digest" >> "$bundle_plan"
   else
     jq -r '.images[]' <<< "$manifest" >> "$protected_images"
   fi
@@ -116,6 +107,9 @@ while IFS= read -r package; do
   done <<< "$candidates"
 done <<< "$packages"
 
+# Keep each bundle available for discovery if an image deletion needs a retry.
+cat "$bundle_plan" >> "$plan"
+
 report() {
   printf '%s\n' "$1"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
@@ -124,11 +118,7 @@ report() {
 }
 
 count=$(wc -l < "$plan" | tr -d '[:space:]')
-if [[ -n "$pull_request" ]]; then
-  report "GHCR retention for $repo: $count version(s) eligible for closed PR #$pull_request."
-else
-  report "GHCR retention for $repo: $count version(s) eligible after $retention_days days."
-fi
+report "GHCR retention for $repo: $count version(s) eligible for closed PR #$pull_request."
 report ""
 while IFS=$'\t' read -r package id digest; do
   if [[ "$dry_run" == true ]]; then

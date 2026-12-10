@@ -21,22 +21,17 @@ def belongs_to_closed_pr($tag):
 def expires($tag):
   if $tag == null or any(.tags[]; protected_tag) then false
   elif has_only_commit_tags($tag) | not then false
-  elif $pull_request != "" then belongs_to_closed_pr($tag)
-  # A SHA-only version may have been published before its branch alias.
-  elif (.tags | length) == 1 then false
-  else (.created_at | fromdateiso8601) < $cutoff
+  else belongs_to_closed_pr($tag)
   end;
 
 flatten(1)
 | map({
   id,
   digest: .name,
-  tags: .metadata.container.tags,
-  created_at
+  tags: .metadata.container.tags
 })
 | if all(.[];
     (.id | type == "number") and (.digest | test("^sha256:[0-9a-f]{64}$"))
-    and (.created_at | type == "string")
     and (.tags | type == "array" and all(.[]; type == "string")))
   then map(commit_tag as $tag | . + {expire: expires($tag), commit_tag: $tag})
   else error("Unexpected GHCR version metadata")
