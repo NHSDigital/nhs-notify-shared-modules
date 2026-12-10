@@ -1,0 +1,56 @@
+name: "Build Lambda artefacts"
+description: "Package Lambda build outputs, scan container images, and publish both to GHCR"
+
+inputs:
+  skip_if_pr_has_label:
+    description: "Allow dependency findings when the pull request has this label"
+    required: false
+    default: "skip-dependencies-check"
+
+runs:
+  using: composite
+  steps:
+    - name: "Package Lambda ZIPs and create the bundle manifest"
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/package-lambda-builds.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/lambda-builds"
+
+    - name: "Check the dependency scan label"
+      id: dependency-check
+      if: github.event_name == 'pull_request' && inputs.skip_if_pr_has_label != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        SKIP_LABEL: ${{ inputs.skip_if_pr_has_label }}
+      run: |
+        labels=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')
+        if grep -Fxq -- "$SKIP_LABEL" <<< "$labels"; then
+          echo "PR #$PR_NUMBER has the '$SKIP_LABEL' label. Image findings will be reported without failing the build."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: "Build Lambda images and scan Syft SBOMs with Grype"
+      shell: bash
+      env:
+        ARTEFACT_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+        FAIL_ON_IMAGE_VULNERABILITIES: ${{ github.event_name == 'pull_request' && steps.dependency-check.outputs.skip != 'true' }}
+      run: bash "$GITHUB_ACTION_PATH/build-lambda-images.sh"
+
+    - name: "Publish Lambda artefacts"
+      if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ARTEFACT_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+        ARTEFACT_BRANCH: ${{ github.event_name == 'release' && 'main' || github.head_ref || github.ref_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [[ -n "$PR_NUMBER" ]]; then
+          state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq '.state')
+          if [[ "$state" != "OPEN" ]]; then
+            echo "PR #$PR_NUMBER is $state. Skipping Lambda artefact publication."
+            exit 0
+          fi
+        fi
+        mise install --locked oras
+        bash "$GITHUB_ACTION_PATH/publish-lambda-artefacts.sh" "$RUNNER_TEMP/lambda-builds"

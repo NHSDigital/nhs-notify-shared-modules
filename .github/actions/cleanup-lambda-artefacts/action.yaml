@@ -1,0 +1,23 @@
+name: "Clean up Lambda artefacts"
+description: "Clean up closed-PR Lambda bundle and image versions in GHCR"
+
+inputs:
+  pull-request:
+    description: "Closed PR number to clean up"
+    required: true
+  dry-run:
+    description: "Report eligible versions without deleting them"
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: "Check GHCR Lambda artefact retention"
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CLEANUP_PULL_REQUEST: ${{ inputs.pull-request }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        mise install --locked oras
+        bash "$GITHUB_ACTION_PATH/cleanup.sh" "$(mise --locked which oras)"

@@ -168,20 +168,14 @@ variable "lambda_env_vars" {
   default     = {}
 }
 
-variable "function_code_base_path" {
+variable "function_zip_file" {
   type        = string
-  description = "The base path to the sourcecode directories needed for this lambda"
-  default     = "./"
-}
-
-variable "function_code_dir" {
-  type        = string
-  description = "The directory for this lambda"
+  description = "Path to the prebuilt Lambda ZIP, relative to the Terraform root."
   default     = null
 
   validation {
-    condition     = lower(var.package_type) != "zip" || (var.function_code_dir != null && var.function_code_dir != "")
-    error_message = "function_code_dir must be set when package_type is Zip."
+    condition     = lower(var.package_type) != "zip" || (var.function_zip_file != null && var.function_zip_file != "")
+    error_message = "function_zip_file must be set when package_type is Zip."
   }
 }
 
@@ -194,18 +188,6 @@ variable "function_s3_bucket" {
     condition     = lower(var.package_type) != "zip" || (var.function_s3_bucket != null && var.function_s3_bucket != "")
     error_message = "function_s3_bucket must be set when package_type is Zip."
   }
-}
-
-variable "function_include_common" {
-  type        = bool
-  description = "Include the 'common' lambda module with this lambda"
-  default     = true
-}
-
-variable "force_lambda_code_deploy" {
-  type        = bool
-  description = "If the lambda package in s3 has the same commit id tag as the terraform build branch, the lambda will not update automatically. Set to True if making changes to Lambda code from on the same commit for example during development"
-  default     = false
 }
 
 variable "log_level" {
