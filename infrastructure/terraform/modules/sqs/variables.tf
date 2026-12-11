@@ -135,7 +135,7 @@ variable "dlq_alarm_config" {
     comparison_operator = optional(string, "GreaterThanThreshold")
     evaluation_periods  = optional(number, 1)
     period              = optional(number, 300)
-    statistic           = optional(string, "Sum")
+    statistic           = optional(string, "Maximum")
     threshold           = optional(number, 0)
     actions_enabled     = optional(bool, true)
     treat_missing_data  = optional(string, "notBreaching")
