@@ -9,7 +9,7 @@ resource "aws_cloudwatch_metric_alarm" "queue_oldest_message" {
   namespace           = "AWS/SQS"
   period              = var.queue_oldest_message_alarm_config.period
   statistic           = var.queue_oldest_message_alarm_config.statistic
-  threshold           = var.queue_oldest_message_alarm_config.threshold
+  threshold           = local.queue_oldest_message_alarm_threshold
   actions_enabled     = var.queue_oldest_message_alarm_config.actions_enabled
   treat_missing_data  = var.queue_oldest_message_alarm_config.treat_missing_data
 
