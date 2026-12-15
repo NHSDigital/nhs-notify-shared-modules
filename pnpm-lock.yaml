@@ -311,8 +311,8 @@ importers:
         specifier: ^0.25.9
         version: 0.25.12
       jose:
-        specifier: ^5.10.0
-        version: 5.10.0
+        specifier: ^6.3.1
+        version: 6.3.1
       utils:
         specifier: workspace:*
         version: link:../../utils
@@ -357,8 +357,8 @@ importers:
         specifier: ^4.1.0
         version: 4.4.0
       jose:
-        specifier: ^5.10.0
-        version: 5.10.0
+        specifier: ^6.3.1
+        version: 6.3.1
       winston:
         specifier: ^3.17.0
         version: 3.19.0
@@ -3110,8 +3110,8 @@ packages:
       node-notifier:
         optional: true
 
-  jose@5.10.0:
-    resolution: {integrity: sha512-s+3Al/p9g32Iq+oqXxkW//7jk2Vig6FF1CFqzVXoTUXt2qz89YWbL+OwS17NFYEvxC35n0FKeGO2LGYSxeM2Gg==}
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -7642,7 +7642,7 @@ snapshots:
       - supports-color
       - ts-node
 
-  jose@5.10.0: {}
+  jose@6.3.1: {}
 
   js-tokens@4.0.0: {}
 
@@ -8888,9 +8888,10 @@ time:
   jest-mock-extended@3.0.7: '2024-05-02T09:32:24.366Z'
   jest-mock-extended@4.0.1: '2026-04-20T16:17:09.360Z'
   jest@29.7.0: '2023-09-12T06:44:08.561Z'
-  jose@5.10.0: '2025-02-17T15:07:27.617Z'
+  jose@6.3.1: '2026-12-08T12:27:44.909Z'
   jsonwebtoken@9.0.3: '2025-12-04T10:27:57.257Z'
   lcov-result-merger@5.0.1: '2024-05-17T08:48:24.166Z'
+  qs@6.16.1: '2026-10-14T22:06:17.002Z'
   semver@7.8.5: '2026-06-19T18:32:48.972Z'
   ts-jest@29.4.12: '2026-07-22T07:47:19.343Z'
   ts-node@10.9.2: '2023-12-08T12:04:46.154Z'
