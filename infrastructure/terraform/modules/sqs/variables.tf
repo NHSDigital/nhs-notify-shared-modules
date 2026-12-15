@@ -150,13 +150,13 @@ variable "enable_queue_oldest_message_alarm" {
 }
 
 variable "queue_oldest_message_alarm_config" {
-  description = "Object of optional CloudWatch alarm settings for the main queue oldest message age alarm"
+  description = "Optional CloudWatch alarm settings for the main queue oldest message age alarm. The default threshold is visibility_timeout_seconds * max_receive_count * 2."
   type = object({
     comparison_operator = optional(string, "GreaterThanThreshold")
     evaluation_periods  = optional(number, 1)
     period              = optional(number, 300)
     statistic           = optional(string, "Maximum")
-    threshold           = optional(number, 300)
+    threshold           = optional(number)
     actions_enabled     = optional(bool, true)
     treat_missing_data  = optional(string, "notBreaching")
   })

@@ -21,4 +21,10 @@ locals {
       Name   = local.csi
     },
   )
+
+  queue_oldest_message_alarm_threshold = (
+    var.queue_oldest_message_alarm_config.threshold != null
+    ? var.queue_oldest_message_alarm_config.threshold
+    : var.visibility_timeout_seconds * var.max_receive_count * 2
+  )
 }
