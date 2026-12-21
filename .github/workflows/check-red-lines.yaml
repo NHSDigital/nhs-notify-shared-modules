@@ -1,0 +1,49 @@
+name: "SDLC red lines"
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Every Monday at 06:00 UTC
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/red-lines.yaml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+  deployments: read
+  pull-requests: write
+  security-events: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  check-red-lines:
+    name: "Check SDLC red lines"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@v7.0.1
+      - name: "Setup mise"
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: "2026.11.9"
+      - name: "Check SDLC red lines"
+        id: red-lines
+        uses: $/.github/actions/check-red-lines
+        with:
+          sonar-token: ${{ secrets.SONAR_TOKEN }}
+          sonar-project-key: ${{ vars.SONAR_PROJECT_KEY }}
+          update-readme: "true"
+          create-pull-request: "true"
+      - name: "Upload evidence report"
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: sdlc-red-lines
+          path: ${{ steps.red-lines.outputs.report }}
+          retention-days: 90

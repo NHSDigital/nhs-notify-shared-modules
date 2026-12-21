@@ -1,0 +1,18 @@
+# SDLC red lines configuration, read by the check-red-lines action.
+# See docs/github-actions/check-red-lines.md for every setting.
+
+# This repository publishes reusable actions and Terraform modules by release tag.
+# It has no production environment of its own, so SDLC-3, SDLC-4 and the
+# deployment half of SDLC-5 do not apply.
+deploys_to_production: false
+
+# SDLC-6 (architect for flow) and SDLC-8 (justification for public visibility)
+# need a human review. Record the outcome here, for example:
+#
+# visibility_justification: <why this repository needs to be public>
+# assessments:
+#   SDLC-6:
+#     status: Compliant # Compliant, NonCompliant, NotApplicable or MoreClarityNeeded
+#     assessed_by: <name>
+#     assessed_on: YYYY-MM-DD
+#     evidence: <link to the review>

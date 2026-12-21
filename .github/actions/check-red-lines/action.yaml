@@ -1,0 +1,83 @@
+name: "Check SDLC red lines"
+description: "Checks the repository against the 8 NHS England SDLC engineering red lines, writes a JSON evidence report and optionally updates the compliance badges in README.md. Requires Node.js and pnpm to be pre-installed by the calling workflow."
+
+inputs:
+  github-token:
+    description: "Token used to read repository settings, deployments, workflow runs and security alerts. Needs contents, actions, deployments and security-events read access."
+    required: false
+    default: ${{ github.token }}
+  sonar-token:
+    description: "SonarCloud token used to read the quality gate and coverage for SDLC-2. Without it, private SonarCloud projects are reported as 'no evidence'."
+    required: false
+    default: ""
+  sonar-project-key:
+    description: "SonarCloud project key. Overrides sonar_project_key in the config file."
+    required: false
+    default: ""
+  config-path:
+    description: "Path to the red lines config file, relative to the workspace"
+    required: false
+    default: ".github/red-lines.yaml"
+  readme-path:
+    description: "Path to the README to update, relative to the workspace"
+    required: false
+    default: "README.md"
+  update-readme:
+    description: "Whether to write the compliance block into the README (true/false)"
+    required: false
+    default: "false"
+  create-pull-request:
+    description: "Whether to raise or update a pull request when the README block changes (true/false). Requires contents: write and pull-requests: write."
+    required: false
+    default: "false"
+  fail-on-non-compliance:
+    description: "Whether to fail the step when any red line fails or is assessed as non-compliant (true/false)"
+    required: false
+    default: "false"
+
+outputs:
+  met:
+    description: "Number of red lines met (pass, reviewed compliant or not applicable)"
+    value: ${{ steps.check.outputs.met }}
+  total:
+    description: "Number of red lines evaluated"
+    value: ${{ steps.check.outputs.total }}
+  report:
+    description: "Path to the JSON evidence report"
+    value: ${{ steps.check.outputs.report }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Run check-red-lines"
+      id: check
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        SONAR_TOKEN: ${{ inputs.sonar-token }}
+        SONAR_PROJECT_KEY: ${{ inputs.sonar-project-key }}
+        CONFIG_PATH: ${{ inputs.config-path }}
+        README_PATH: ${{ inputs.readme-path }}
+        UPDATE_README: ${{ inputs.update-readme }}
+        FAIL_ON_NON_COMPLIANCE: ${{ inputs.fail-on-non-compliance }}
+        TOOL_DIR: ${{ github.action_path }}/../../../tools/check-red-lines
+      run: ${{ github.action_path }}/check-red-lines.sh
+
+    - name: "Create or update pull request"
+      if: ${{ !env.ACT && inputs.update-readme == 'true' && inputs.create-pull-request == 'true' }}
+      uses: peter-evans/create-pull-request@v8.1.1
+      with:
+        token: ${{ inputs.github-token }}
+        commit-message: "CCM-25457: Update SDLC red lines compliance"
+        branch: automation/sdlc-red-lines
+        delete-branch: true
+        title: "CCM-25457: Update SDLC red lines compliance"
+        body: |
+          The scheduled [SDLC red lines check](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) found a change in red line compliance and has updated the README.
+
+          See the run summary for the evidence behind each result. Record reviewed assessments, not-applicable reasons and visibility justification in `${{ inputs.config-path }}`.
+        add-paths: ${{ inputs.readme-path }}
+        sign-commits: true
+        labels: |
+          automation
+        draft: false
