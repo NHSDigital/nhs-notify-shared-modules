@@ -16,7 +16,35 @@ lambda_branch_prefix() {
   printf '%s\n' "${prefix:-branch}"
 }
 
-# Read the JSON layer directly. Publishing retries and cleanup only need metadata.
+lambda_discovery_tag() {
+  local branch=$1 version=$2 pr_number=${3:-}
+  local prefix version_hash prefix_length
+  prefix=$(lambda_branch_prefix "$branch") || return
+  if [[ -n "$pr_number" ]]; then
+    prefix="pr-$pr_number-$prefix"
+  fi
+  # Reserve space for the branch prefix and keep long version tags unique.
+  if (( ${#version} > 123 )); then
+    version_hash=$(printf '%s' "$version" | shasum -a 256 | cut -d ' ' -f 1) || return
+    version="${version:0:58}-$version_hash"
+  fi
+  prefix_length=$((127 - ${#version}))
+  printf '%s-%s\n' "${prefix:0:prefix_length}" "$version"
+}
+
+# An absent tag returns an empty reference. Other registry errors stop the caller.
+resolve_lambda_reference() {
+  local oras=$1 reference=$2 resolve_error=$3
+  if ! "$oras" resolve --full-reference "$reference" 2>"$resolve_error"; then
+    if ! grep -Eiq 'not found|404' "$resolve_error"; then
+      echo "Could not resolve $reference." >&2
+      cat "$resolve_error" >&2
+      return 1
+    fi
+  fi
+}
+
+# Read the JSON layer directly for publication retries, release tagging and cleanup.
 read_lambda_bundle_manifest() {
   local oras=$1 bundle=$2 source_repo=$3
   local layer

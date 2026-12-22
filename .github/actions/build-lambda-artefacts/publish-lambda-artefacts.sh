@@ -15,39 +15,10 @@ manifest_file="$build_dir/manifest.json"
 resolve_error=$(mktemp)
 trap 'rm -f -- "$resolve_error"' EXIT
 
-resolve_existing() {
-  local reference=$1
-  if ! "$oras" resolve --full-reference "$reference" 2>"$resolve_error"; then
-    if ! grep -Eiq 'not found|404' "$resolve_error"; then
-      echo "Could not resolve $reference." >&2
-      cat "$resolve_error" >&2
-      return 1
-    fi
-  fi
-}
-
-branch_tag() {
-  local branch=${ARTEFACT_BRANCH:-}
-  [[ -n "$branch" ]] || return 0
-
-  local prefix version="$tag" version_hash prefix_length
-  prefix=$(lambda_branch_prefix "$branch") || return
-  if [[ -n "${PR_NUMBER:-}" ]]; then
-    prefix="pr-$PR_NUMBER-$prefix"
-  fi
-  # Reserve space for the branch prefix and keep long version tags unique.
-  if (( ${#version} > 123 )); then
-    version_hash=$(printf '%s' "$version" | shasum -a 256 | cut -d ' ' -f 1)
-    version="${version:0:58}-$version_hash"
-  fi
-  prefix_length=$((127 - ${#version}))
-  printf '%s-%s\n' "${prefix:0:prefix_length}" "$version"
-}
-
 publish_image() {
   local image=$1
   local reference image_commit
-  reference=$(resolve_existing "$image") || return
+  reference=$(resolve_lambda_reference "$oras" "$image" "$resolve_error") || return
   if [[ -z "$reference" ]]; then
     docker push "$image" >&2 || return
     "$oras" resolve --full-reference "$image"
@@ -63,10 +34,13 @@ publish_image() {
   printf '%s\n' "$reference"
 }
 
-discovery_tag=$(branch_tag)
+discovery_tag=""
+if [[ -n "${ARTEFACT_BRANCH:-}" ]]; then
+  discovery_tag=$(lambda_discovery_tag "$ARTEFACT_BRANCH" "$tag" "${PR_NUMBER:-}")
+fi
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-bundle_ref=$(resolve_existing "$bundle")
+bundle_ref=$(resolve_lambda_reference "$oras" "$bundle" "$resolve_error")
 if [[ -n "$bundle_ref" ]]; then
   if ! manifest=$(read_lambda_bundle_manifest "$oras" "$bundle_ref" "$registry_repo"); then
     echo "Could not read the existing Lambda bundle manifest at $bundle_ref." >&2
@@ -105,7 +79,7 @@ bundle_ref=${bundle_ref:-$("$oras" resolve --full-reference "$bundle")}
 references=$(jq -r --arg bundle "$bundle_ref" '.images[], $bundle' <<< "$manifest")
 while IFS= read -r reference; do
   alias="${reference%@*}:$discovery_tag"
-  existing=$(resolve_existing "$alias")
+  existing=$(resolve_lambda_reference "$oras" "$alias" "$resolve_error")
   if [[ -z "$existing" ]]; then
     "$oras" tag "$reference" "$discovery_tag"
   elif [[ "$existing" != "$reference" ]]; then

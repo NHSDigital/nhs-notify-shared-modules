@@ -1,0 +1,19 @@
+name: "Tag existing Lambda artefacts for a release"
+description: "Add release tags to the GHCR bundle and images already published for the checked-out commit"
+
+inputs:
+  releaseTag:
+    description: "Published GitHub release tag"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: "Tag existing Lambda artefacts"
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ARTEFACT_TAG: ${{ inputs.releaseTag }}
+      run: |
+        mise install --locked oras
+        bash "$GITHUB_ACTION_PATH/tag-release.sh"
