@@ -2,6 +2,10 @@ name: "Build Lambda artefacts"
 description: "Package Lambda build outputs, scan container images, and publish both to GHCR"
 
 inputs:
+  phase:
+    description: "Run build, scan, upload, or all three phases"
+    required: false
+    default: "all"
   skip_if_pr_has_label:
     description: "Allow dependency findings when the pull request has this label"
     required: false
@@ -11,12 +15,20 @@ runs:
   using: composite
   steps:
     - name: "Package Lambda ZIPs and create the bundle manifest"
+      if: inputs.phase == 'all' || inputs.phase == 'build'
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/package-lambda-builds.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/lambda-builds"
 
+    - name: "Build Lambda container images"
+      if: inputs.phase == 'all' || inputs.phase == 'build'
+      shell: bash
+      env:
+        ARTEFACT_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+      run: bash "$GITHUB_ACTION_PATH/build-lambda-images.sh" "$RUNNER_TEMP/lambda-builds/images.tsv"
+
     - name: "Check the dependency scan label"
       id: dependency-check
-      if: github.event_name == 'pull_request' && inputs.skip_if_pr_has_label != ''
+      if: (inputs.phase == 'all' || inputs.phase == 'scan') && github.event_name == 'pull_request' && inputs.skip_if_pr_has_label != ''
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -29,15 +41,17 @@ runs:
           echo "skip=true" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: "Build Lambda images and scan Syft SBOMs with Grype"
+    - name: "Scan built Lambda images with Syft and Grype"
+      if: inputs.phase == 'all' || inputs.phase == 'scan'
       shell: bash
       env:
-        ARTEFACT_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
         FAIL_ON_IMAGE_VULNERABILITIES: ${{ github.event_name == 'pull_request' && steps.dependency-check.outputs.skip != 'true' }}
-      run: bash "$GITHUB_ACTION_PATH/build-lambda-images.sh"
+      run: bash "$GITHUB_ACTION_PATH/scan-lambda-images.sh" "$RUNNER_TEMP/lambda-builds/images.tsv"
 
     - name: "Publish Lambda artefacts"
-      if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+      if: >-
+        (inputs.phase == 'all' || inputs.phase == 'upload') &&
+        (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}

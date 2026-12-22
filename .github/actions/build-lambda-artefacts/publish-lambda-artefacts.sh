@@ -53,13 +53,11 @@ if [[ -n "$bundle_ref" ]]; then
   echo "Using the existing Lambda bundle at $bundle_ref"
 else
   manifest=$(cat "$manifest_file")
-  for dockerfile in lambdas/*/Dockerfile; do
-    folder=${dockerfile%/Dockerfile}
-    name=${folder##*/}
-    image_ref=$(publish_image "$registry_repo-$name:$tag")
+  while IFS=$'\t' read -r name image; do
+    image_ref=$(publish_image "$image")
     echo "Recording $name image $image_ref"
     manifest=$(jq --arg name "$name" --arg image "$image_ref" '.images[$name] = $image' <<< "$manifest")
-  done
+  done < "$build_dir/images.tsv"
   printf '%s\n' "$manifest" > "$manifest_file"
 
   cd "$build_dir"
