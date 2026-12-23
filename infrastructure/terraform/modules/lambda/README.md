@@ -15,10 +15,6 @@ output "processor_lambda_error_rate_alarm_arn" {
 }
 ```
 
-## Updating ZIP Lambdas to v7
-
-Build the ZIP before running Terraform and pass its path relative to the Terraform root as `function_zip_file`. Use the same ZIP at the same path for plan and apply.
-
 <!-- BEGIN_TF_DOCS -->
 <!-- markdownlint-disable -->
 
