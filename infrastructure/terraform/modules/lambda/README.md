@@ -17,7 +17,7 @@ output "processor_lambda_error_rate_alarm_arn" {
 
 ## Updating ZIP Lambdas to v7
 
-Build the delivery ZIP before running Terraform and set `function_zip_file` to its path relative to the Terraform root. Restore the same file at the same path on the plan and apply runners. The module uploads the ZIP to the existing S3 key and uses its SHA-256 checksum to detect code changes. v7 replaces `function_code_base_path`, `function_code_dir`, `function_include_common`, and `force_lambda_code_deploy` with this file-based contract.
+Build the ZIP before running Terraform and pass its path relative to the Terraform root as `function_zip_file`. Use the same ZIP at the same path for plan and apply.
 
 <!-- BEGIN_TF_DOCS -->
 <!-- markdownlint-disable -->

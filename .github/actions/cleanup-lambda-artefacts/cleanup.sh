@@ -4,6 +4,7 @@ set -euo pipefail
 oras=${1:?Path to ORAS is required}
 dry_run=${DRY_RUN:-true}
 pull_request=${CLEANUP_PULL_REQUEST:-}
+
 if [[ ! "$pull_request" =~ ^[1-9][0-9]*$ || ! "$dry_run" =~ ^(true|false)$ ]]; then
   echo "PR cleanup requires a valid pull request number and DRY_RUN must be true or false." >&2
   exit 1
@@ -11,6 +12,7 @@ fi
 
 action_dir=$(dirname "${BASH_SOURCE[0]}")
 source "$action_dir/../../../scripts/artefacts/lambda-bundle.sh"
+
 repo=${GITHUB_REPOSITORY,,}
 org=${repo%%/*}
 repo_name=${repo#*/}
@@ -23,10 +25,12 @@ echo "Looking up protected tags for $repo (dry run: $dry_run)." >&2
 default_branch=$(gh api "repos/$repo" --jq '.default_branch')
 encoded_branch=$(jq -rn --arg ref "$default_branch" '$ref | @uri')
 default_commit=$(gh api "repos/$repo/commits/$encoded_branch" --jq '.sha')
+
 if [[ ! "$default_commit" =~ ^[0-9a-f]{40}$ ]]; then
   echo "Could not resolve the default branch commit for $repo." >&2
   exit 1
 fi
+
 default_tag="sha-$default_commit"
 default_branch_prefix=$(lambda_branch_prefix "$default_branch")
 prefix_length=$((127 - ${#default_tag}))
@@ -37,6 +41,7 @@ release_tags=$(gh api "repos/$repo/releases?per_page=100" --paginate --slurp |
 echo "Checking which pull requests are still open before cleaning up PR #$pull_request." >&2
 open_pull_requests=$(gh api "repos/$repo/pulls?state=open&per_page=100" --paginate --slurp |
   jq -c '[.[][] | .number | tostring]')
+
 if jq -e --arg number "$pull_request" 'index($number) != null' <<< "$open_pull_requests" >/dev/null; then
   echo "PR #$pull_request is open. Keeping its Lambda artefacts."
   exit 0
