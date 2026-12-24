@@ -1,0 +1,72 @@
+name: "Build Lambda artefacts"
+description: "Build and scan Lambda container images and publish them with caller-built ZIPs to GHCR"
+
+inputs:
+  phase:
+    description: "Run build, scan, upload, or all three phases"
+    required: false
+    default: "all"
+  zipDirectory:
+    description: "Directory of finished Lambda ZIPs supplied by the calling repository. Required for upload."
+    required: false
+  skip_if_pr_has_label:
+    description: "Allow dependency findings when the pull request has this label"
+    required: false
+    default: "skip-dependencies-check"
+
+runs:
+  using: composite
+  steps:
+    - name: "Build Lambda container images"
+      if: inputs.phase == 'all' || inputs.phase == 'build'
+      shell: bash
+      env:
+        ARTEFACT_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/lambda-builds"
+        bash "$GITHUB_ACTION_PATH/build-lambda-images.sh" "$RUNNER_TEMP/lambda-builds/images.tsv"
+
+    - name: "Check the dependency scan label"
+      id: dependency-check
+      if: (inputs.phase == 'all' || inputs.phase == 'scan') && github.event_name == 'pull_request' && inputs.skip_if_pr_has_label != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        SKIP_LABEL: ${{ inputs.skip_if_pr_has_label }}
+      run: |
+        labels=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')
+        if grep -Fxq -- "$SKIP_LABEL" <<< "$labels"; then
+          echo "PR #$PR_NUMBER has the '$SKIP_LABEL' label. Image findings will be reported without failing the build."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: "Scan built Lambda images with Syft and Grype"
+      if: inputs.phase == 'all' || inputs.phase == 'scan'
+      shell: bash
+      env:
+        FAIL_ON_IMAGE_VULNERABILITIES: ${{ github.event_name == 'pull_request' && steps.dependency-check.outputs.skip != 'true' }}
+      run: bash "$GITHUB_ACTION_PATH/scan-lambda-images.sh" "$RUNNER_TEMP/lambda-builds/images.tsv"
+
+    - name: "Publish Lambda artefacts"
+      if: >-
+        (inputs.phase == 'all' || inputs.phase == 'upload') &&
+        (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ARTEFACT_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+        ARTEFACT_BRANCH: ${{ github.event_name == 'release' && 'main' || github.head_ref || github.ref_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        ZIP_DIRECTORY: ${{ inputs.zipDirectory }}
+      run: |
+        if [[ -n "$PR_NUMBER" ]]; then
+          state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq '.state')
+          if [[ "$state" != "OPEN" ]]; then
+            echo "PR #$PR_NUMBER is $state. Skipping Lambda artefact publication."
+            exit 0
+          fi
+        fi
+        bash "$GITHUB_ACTION_PATH/stage-lambda-zips.sh" "$ZIP_DIRECTORY" "$RUNNER_TEMP/lambda-builds"
+        mise install --locked oras
+        bash "$GITHUB_ACTION_PATH/publish-lambda-artefacts.sh" "$RUNNER_TEMP/lambda-builds"
