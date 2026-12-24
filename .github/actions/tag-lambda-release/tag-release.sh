@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/artefacts/lambda-bundle.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/lambda-bundle.sh"
 
 : "${ARTEFACT_TAG:?A release tag is required}"
 commit=$(git rev-parse HEAD)

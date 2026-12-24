@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 shopt -s nullglob
-source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/artefacts/lambda-bundle.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/lambda-bundle.sh"
 
 build_dir=${1:?Bundle build directory is required}
 commit=$(git rev-parse HEAD)

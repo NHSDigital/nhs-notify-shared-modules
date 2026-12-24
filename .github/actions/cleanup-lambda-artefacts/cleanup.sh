@@ -11,7 +11,7 @@ if [[ ! "$pull_request" =~ ^[1-9][0-9]*$ || ! "$dry_run" =~ ^(true|false)$ ]]; t
 fi
 
 action_dir=$(dirname "${BASH_SOURCE[0]}")
-source "$action_dir/../../../scripts/artefacts/lambda-bundle.sh"
+source "$action_dir/../lib/lambda-bundle.sh"
 
 repo=${GITHUB_REPOSITORY,,}
 org=${repo%%/*}
