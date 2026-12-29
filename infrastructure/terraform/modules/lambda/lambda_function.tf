@@ -39,8 +39,13 @@ resource "aws_lambda_function" "main" {
     [local.lambda_insights_layer_arn]
   )) : []
 
-  environment {
-    variables = var.lambda_env_vars
+  # An empty environment block can make the AWS provider plan a new version.
+  dynamic "environment" {
+    for_each = length(coalesce(var.lambda_env_vars, {})) == 0 ? [] : [var.lambda_env_vars]
+
+    content {
+      variables = environment.value
+    }
   }
 
   dynamic "dead_letter_config" {
