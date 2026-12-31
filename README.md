@@ -7,6 +7,13 @@
 
 This repository provides shared resources to maintain consistency, security, and quality across all NHS Notify service repositories.
 
+The Lambda artefact action calls `pnpm run build:container` in each Lambda
+directory containing `docker/Dockerfile`. The package must build and load the
+image named by `LAMBDA_IMAGE_URI`, without publishing it, for `linux/amd64`.
+It must also apply the `org.opencontainers.image.revision` label from
+`LAMBDA_IMAGE_REVISION` and the source label from `LAMBDA_IMAGE_SOURCE`.
+The action scans and publishes the resulting image separately.
+
 ## Setup
 
 Follow [PLAT-KOP-027 - Local Setup for Mise Prek](https://nhsd-confluence.digital.nhs.uk/spaces/RIS/pages/1559872281/PLAT-KOP-027+-+Local+Setup+for+Mise+Prek) for shared setup. From the repository root:
