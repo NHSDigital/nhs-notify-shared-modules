@@ -22,9 +22,14 @@ for dockerfile in "${dockerfiles[@]}"; do
   name=${folder##*/}
   image="$registry_repo-$name:$tag"
   echo "Building $image"
-  docker build --platform linux/amd64 --provenance=false --build-arg "BUILD_COMMIT=$commit" \
-    --label "org.opencontainers.image.revision=$commit" \
-    --label "org.opencontainers.image.source=$source_url" --tag "$image" \
-    --file "$dockerfile" "$folder"
+  LAMBDA_IMAGE_URI="$image" LAMBDA_IMAGE_REVISION="$commit" LAMBDA_IMAGE_SOURCE="$source_url" \
+    pnpm --dir "$folder" run build:container
+  revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")
+  image_source=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$image")
+  platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+  if [[ "$revision" != "$commit" || "$image_source" != "$source_url" || "$platform" != linux/amd64 ]]; then
+    echo "Image $image must have revision $commit, source $source_url and platform linux/amd64." >&2
+    exit 1
+  fi
   printf '%s\t%s\n' "$name" "$image" >> "$image_list"
 done
